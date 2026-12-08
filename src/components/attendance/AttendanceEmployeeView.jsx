@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getAttendanceStatusLabel, getAttendancePermitLabel } from '../../constants/attendanceTypes'
 import { getCurrentUserEmployeeId } from '../../constants/auth'
 import { formatCurrency } from '../../utils/invoice'
-import { getTodayDate } from '../../utils/invoiceStorage'
+import { getIctTodayDate } from '../../utils/ictTime'
 import { useAttendanceData } from '../../hooks/useAttendanceData'
 import { useDataSyncVersion } from '../../hooks/useDataSyncVersion'
 import { buildAttendanceStats } from '../../utils/attendancePenalties'
@@ -19,7 +19,6 @@ import {
   markAttendanceEditRequestNotified,
 } from '../../utils/attendanceEditRequestService'
 import AttendanceCheckInForm from './AttendanceCheckInForm'
-import AttendanceEditRequestModal from './AttendanceEditRequestModal'
 import AttendanceMonthMatrix from './AttendanceMonthMatrix'
 import AttendancePeriodReviewPanel from './AttendancePeriodReviewPanel'
 import { buildAttendanceMonthMatrix } from '../../utils/attendanceViewHelpers'
@@ -77,20 +76,12 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
   const employee = getEmployeeById(getCurrentUserEmployeeId())
   const syncVersion = useDataSyncVersion()
   const [screen, setScreen] = useState('period')
-  const todayDate = getTodayDate()
+  const todayDate = getIctTodayDate()
   const [checkedInToday, setCheckedInToday] = useState(null)
   const [checkError, setCheckError] = useState('')
   const [justSaved, setJustSaved] = useState(false)
-  const [editTarget, setEditTarget] = useState(null)
-  const [createDate, setCreateDate] = useState('')
-  const [toast, setToast] = useState('')
   const [ownRequests, setOwnRequests] = useState([])
   const [reviewNotices, setReviewNotices] = useState([])
-
-  const showToast = (message) => {
-    setToast(message)
-    setTimeout(() => setToast(''), 4000)
-  }
 
   const handleContinueWorking = () => {
     onNavigate?.('invoices')
@@ -169,24 +160,6 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
     return <p className="attendance-page__empty">Không tìm thấy hồ sơ nhân viên.</p>
   }
 
-  const openEdit = (record) => {
-    if (pendingByDate[record.date]) {
-      showToast('Ngày này đang có yêu cầu chờ duyệt.')
-      return
-    }
-    setCreateDate('')
-    setEditTarget(record)
-  }
-
-  const openCreate = (date) => {
-    if (pendingByDate[date]) {
-      showToast('Ngày này đang có yêu cầu chờ duyệt.')
-      return
-    }
-    setEditTarget(null)
-    setCreateDate(date)
-  }
-
   return (
     <div className="attendance-page erp-page">
       <header className="attendance-page__self-head">
@@ -246,8 +219,6 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
           </div>
         </section>
       )}
-
-      {toast && <div className="attendance-page__toast">{toast}</div>}
 
       {checkError && (
         <section className="attendance-page__checkin-block" role="alert">
@@ -309,7 +280,6 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
         <AttendancePeriodReviewPanel
           lockedEmployeeId={employee.id}
           defaultBranchId={employee.branchId || ''}
-          showToast={showToast}
         />
       ) : (
         <>
@@ -338,30 +308,19 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
                 <th>Có phép</th>
                 <th>Ghi chú</th>
                 <th>Người xác nhận</th>
-                <th>Yêu cầu sửa</th>
                 <th>Cập nhật</th>
-                <th />
               </tr>
             </thead>
             <tbody>
               {records.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="attendance-page__empty">
+                  <td colSpan={7} className="attendance-page__empty">
                     {error
                       ? ATTENDANCE_BACKEND_ERROR_MESSAGE
                       : 'Chưa có dữ liệu chấm công trong khoảng đã chọn.'}
-                    {!error && screen !== 'today' && (
-                      <>
-                        {' '}
-                        <button type="button" className="attendance-page__edit" onClick={() => openCreate(todayDate)}>
-                          Yêu cầu bổ sung hôm nay
-                        </button>
-                      </>
-                    )}
                   </td>
                 </tr>
               ) : records.map((record) => {
-                const pending = pendingByDate[record.date]
                 const related = ownRequests.find((item) => (
                   item.date === record.date
                   && item.status !== ATTENDANCE_EDIT_REQUEST_STATUS.PENDING
@@ -377,18 +336,7 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
                       {related?.reviewedByName
                         || (record.submittedBy === employee.id ? 'Tự chấm' : (record.submittedBy || '—'))}
                     </td>
-                    <td>{pending ? requestStatusLabel(pending.status) : (related ? requestStatusLabel(related.status) : '—')}</td>
                     <td>{formatDateTime(record.updatedAt || record.submittedAt)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="attendance-page__edit"
-                        onClick={() => openEdit(record)}
-                        disabled={Boolean(pending)}
-                      >
-                        Sửa
-                      </button>
-                    </td>
                   </tr>
                 )
               })}
@@ -397,32 +345,7 @@ export default function AttendanceEmployeeView({ onNavigate } = {}) {
         </div>
       )}
 
-      {screen === 'week' && !loading && (
-        <p className="attendance-page__hint">
-          Quên chấm công một ngày?
-          {' '}
-          <button type="button" className="attendance-page__edit" onClick={() => openCreate(todayDate)}>
-            Gửi yêu cầu bổ sung
-          </button>
-        </p>
-      )}
         </>
-      )}
-
-      {(editTarget || createDate) && (
-        <AttendanceEditRequestModal
-          record={editTarget}
-          date={createDate}
-          showToast={showToast}
-          onClose={() => {
-            setEditTarget(null)
-            setCreateDate('')
-          }}
-          onSubmitted={async () => {
-            await refreshMeta()
-            reload()
-          }}
-        />
       )}
     </div>
   )

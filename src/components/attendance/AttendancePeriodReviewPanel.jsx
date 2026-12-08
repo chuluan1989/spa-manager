@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { canSelectBranch, getCurrentUserBranch, isAdmin, isEmployee } from '../../constants/auth'
+import AttendanceCreateModal from './AttendanceCreateModal'
+import AttendanceEditModal from './AttendanceEditModal'
+import AdminAttendanceAdjustLauncher from './AdminAttendanceAdjustLauncher'
 import { getActiveBranches } from '../../constants/branches'
-import { getTodayDate } from '../../utils/invoiceStorage'
+import { getIctTodayDate } from '../../utils/ictTime'
 import { useAttendanceData } from '../../hooks/useAttendanceData'
 import { useDataSyncVersion } from '../../hooks/useDataSyncVersion'
 import {
@@ -26,7 +29,6 @@ import {
   resolveEmployeeEmploymentStartDate,
 } from '../../utils/payrollCycleClose/employmentPeriodGate'
 import { loadCorrectionRequestsForEmployeeRange } from '../../utils/attendanceEditRequestService'
-import AttendanceEditRequestModal from './AttendanceEditRequestModal'
 import './AttendancePeriodReviewPanel.css'
 
 function formatDate(value) {
@@ -49,25 +51,26 @@ const RANGE_MODES = [
 export default function AttendancePeriodReviewPanel({
   lockedEmployeeId = '',
   defaultBranchId = '',
-  showToast,
 }) {
   const syncVersion = useDataSyncVersion()
   const employeeLocked = Boolean(lockedEmployeeId)
   const employeeMode = employeeLocked || isEmployee()
   const [rangeMode, setRangeMode] = useState('cycle')
-  const [billingMonth, setBillingMonth] = useState(() => getTodayDate().slice(0, 7))
+  const [billingMonth, setBillingMonth] = useState(() => getIctTodayDate().slice(0, 7))
   const [cycle, setCycle] = useState(CLOSE_CYCLES.PERIOD_2)
-  const [singleDate, setSingleDate] = useState(() => getTodayDate())
-  const [fromDate, setFromDate] = useState(() => `${getTodayDate().slice(0, 7)}-01`)
-  const [toDate, setToDate] = useState(() => getTodayDate())
+  const [singleDate, setSingleDate] = useState(() => getIctTodayDate())
+  const [fromDate, setFromDate] = useState(() => `${getIctTodayDate().slice(0, 7)}-01`)
+  const [toDate, setToDate] = useState(() => getIctTodayDate())
   const [branchId, setBranchId] = useState(
     () => defaultBranchId || (canSelectBranch() ? '' : getCurrentUserBranch()),
   )
   const [employeeId, setEmployeeId] = useState(lockedEmployeeId || '')
   const [employeeQuery, setEmployeeQuery] = useState('')
   const [correctionRequests, setCorrectionRequests] = useState([])
-  const [requestDate, setRequestDate] = useState('')
-  const [existingRequest, setExistingRequest] = useState(null)
+  const [creating, setCreating] = useState(null)
+  const [editingRecord, setEditingRecord] = useState(null)
+  const [launchingEdit, setLaunchingEdit] = useState(false)
+  const adminAdjust = isAdmin() && !employeeMode
 
   const resolved = useMemo(
     () => resolveAttendanceReviewRange({
@@ -93,7 +96,7 @@ export default function AttendancePeriodReviewPanel({
     employeeId: employeeLocked ? lockedEmployeeId : employeeId,
   }), [resolved.fromDate, resolved.toDate, fetchBranchId, employeeId, employeeLocked, lockedEmployeeId])
 
-  const { records, loading, error, reload } = useAttendanceData(filters)
+  const { records, loading, error } = useAttendanceData(filters)
 
   const employees = useMemo(() => {
     void syncVersion
@@ -139,7 +142,7 @@ export default function AttendancePeriodReviewPanel({
     return () => { cancelled = true }
   }, [selectedEmployeeId, resolved.fromDate, resolved.toDate, syncVersion])
 
-  const todayDate = getTodayDate()
+  const todayDate = getIctTodayDate()
   const review = useMemo(() => {
     if (!selectedEmployeeId || !resolved.fromDate || !resolved.toDate) {
       return { days: [], summary: null }
@@ -166,17 +169,16 @@ export default function AttendancePeriodReviewPanel({
     correctionRequests,
   ])
 
+  const rosterEmployees = useMemo(() => {
+    void syncVersion
+    return loadEmployees().filter((employee) => isEmployeeLoginEligible(employee))
+  }, [syncVersion])
+
   const cycleHint = rangeMode === 'cycle'
     ? formatCloseCycleRangeLabel(billingMonth, cycle)
     : `${formatDate(resolved.fromDate)} → ${formatDate(resolved.toDate)}`
 
   const blockMessage = review.summary ? formatCloseBlockAttendanceMessage(review.summary) : ''
-
-  const openRequest = (day) => {
-    if (!employeeMode) return
-    setRequestDate(day.date)
-    setExistingRequest(day.correctionRequest || null)
-  }
 
   return (
     <div className="att-period-review">
@@ -272,6 +274,24 @@ export default function AttendancePeriodReviewPanel({
             </label>
           </>
         )}
+        {adminAdjust && (
+          <div className="att-period-review__admin-actions">
+            <button type="button" className="attendance-page__edit" onClick={() => setLaunchingEdit(true)}>
+              Chỉnh sửa
+            </button>
+            <button
+              type="button"
+              className="attendance-page__add"
+              onClick={() => setCreating({
+                branchId,
+                employeeId: selectedEmployeeId,
+                date: todayDate,
+              })}
+            >
+              Bổ sung chấm công
+            </button>
+          </div>
+        )}
       </section>
 
       <p className="att-period-review__range-hint">{cycleHint}</p>
@@ -344,7 +364,7 @@ export default function AttendancePeriodReviewPanel({
                 <tr>
                   <th>Ngày</th>
                   <th>Kết quả chấm công</th>
-                  {employeeMode && <th />}
+                  {adminAdjust && <th>Thao tác</th>}
                 </tr>
               </thead>
               <tbody>
@@ -368,33 +388,26 @@ export default function AttendancePeriodReviewPanel({
                         ? ` · ${day.correctionRequest.rejectReason}`
                         : ''}
                     </td>
-                    {employeeMode && (
+                    {adminAdjust && (
                       <td>
-                        {day.canRequestCorrection && (
-                          <button
-                            type="button"
-                            className="attendance-page__edit"
-                            onClick={() => openRequest(day)}
-                          >
-                            Yêu cầu chấm công bổ sung
-                          </button>
-                        )}
-                        {day.isPendingCorrection && (
-                          <button
-                            type="button"
-                            className="attendance-page__edit"
-                            onClick={() => openRequest(day)}
-                          >
-                            Xem / sửa yêu cầu
-                          </button>
-                        )}
+                        <AdminDayActions
+                          day={day}
+                          records={records}
+                          employeeId={selectedEmployeeId}
+                          onEdit={setEditingRecord}
+                          onCreate={(date) => setCreating({
+                            branchId: selectedEmployee?.branchId || branchId,
+                            employeeId: selectedEmployeeId,
+                            date,
+                          })}
+                        />
                       </td>
                     )}
                   </tr>
                 ))}
                 {review.days.length === 0 && (
                   <tr>
-                    <td colSpan={employeeMode ? 3 : 2} className="att-period-review__muted">
+                    <td colSpan={adminAdjust ? 3 : 2} className="att-period-review__muted">
                       Không có ngày trong khoảng đã chọn.
                     </td>
                   </tr>
@@ -416,28 +429,69 @@ export default function AttendancePeriodReviewPanel({
         </>
       )}
 
-      {requestDate && (
-        <AttendanceEditRequestModal
-          date={requestDate}
-          existingRequest={existingRequest}
-          showToast={showToast}
-          onClose={() => {
-            setRequestDate('')
-            setExistingRequest(null)
-          }}
-          onSubmitted={async () => {
-            reload?.()
-            if (selectedEmployeeId && resolved.fromDate && resolved.toDate) {
-              const rows = await loadCorrectionRequestsForEmployeeRange(
-                selectedEmployeeId,
-                resolved.fromDate,
-                resolved.toDate,
-              )
-              setCorrectionRequests(rows)
-            }
+      {employeeMode && (
+        <p className="att-period-review__warn" role="status">
+          Chỉ chấm công trong ngày hôm nay. Ngày thiếu do Quản lý hoặc Admin xử lý.
+        </p>
+      )}
+
+      {creating && (
+        <AttendanceCreateModal
+          employees={rosterEmployees}
+          defaultBranchId={creating.branchId || ''}
+          defaultEmployeeId={creating.employeeId || ''}
+          defaultDate={creating.date || todayDate}
+          onClose={() => setCreating(null)}
+          onSaved={() => setCreating(null)}
+        />
+      )}
+      {launchingEdit && (
+        <AdminAttendanceAdjustLauncher
+          employees={rosterEmployees}
+          defaultBranchId={branchId}
+          defaultEmployeeId={selectedEmployeeId}
+          defaultDate={todayDate}
+          onClose={() => setLaunchingEdit(false)}
+          onOpenRecord={(record) => {
+            setLaunchingEdit(false)
+            setEditingRecord(record)
           }}
         />
       )}
+      {editingRecord && (
+        <AttendanceEditModal
+          record={editingRecord}
+          onClose={() => setEditingRecord(null)}
+          onSaved={() => setEditingRecord(null)}
+        />
+      )}
     </div>
+  )
+}
+
+function findAnyAttendance(records, employeeId, date) {
+  const matches = (records ?? []).filter((row) => row.employeeId === employeeId && row.date === date)
+  if (matches.length === 0) return null
+  return [...matches].sort((a, b) => String(b.updatedAt || b.submittedAt || '').localeCompare(
+    String(a.updatedAt || a.submittedAt || ''),
+  ))[0]
+}
+
+function AdminDayActions({ day, records, employeeId, onEdit, onCreate }) {
+  if (day.result === ATTENDANCE_DAY_RESULT.FUTURE || day.result === ATTENDANCE_DAY_RESULT.OUT_OF_EMPLOYMENT) {
+    return '—'
+  }
+  const record = day.record || findAnyAttendance(records, employeeId, day.date)
+  if (record) {
+    return (
+      <button type="button" className="attendance-page__edit" onClick={() => onEdit(record)}>
+        Chỉnh sửa
+      </button>
+    )
+  }
+  return (
+    <button type="button" className="attendance-page__add" onClick={() => onCreate(day.date)}>
+      Bổ sung chấm công
+    </button>
   )
 }

@@ -12,7 +12,12 @@ import {
 import { getEmployeeById } from './employeeStorage'
 import { getBranchName } from './branchStorage'
 import { notifyDataSynced } from './dataSyncEvents'
-import { adminCreateAttendance, adminUpdateAttendance } from './attendanceService'
+import { adminCreateAttendance, adminUpdateAttendance, getServerAttendanceDate } from './attendanceService'
+import { getIctTodayDate } from './ictTime'
+import {
+  EMPLOYEE_ATTENDANCE_LOCK_MESSAGE,
+  employeeAttendanceWriteBlock,
+} from './employeeWriteLock'
 import { fetchAttendanceByEmployeeAndDate } from '../repositories/attendanceRepository'
 import {
   CORRECTION_STATUS,
@@ -68,6 +73,15 @@ function assertCanReview(branchId) {
   if (isAdmin()) return
   if (isBranchManager() && getCurrentUserBranch() === branchId) return
   throw new Error('Bạn không có quyền duyệt yêu cầu này.')
+}
+
+function throwIfEmployeeAttendanceBlocked(details) {
+  const block = employeeAttendanceWriteBlock({
+    role: getCurrentUserRole(),
+    actorEmployeeId: getCurrentUserEmployeeId(),
+    ...details,
+  })
+  if (block) throw new Error(block)
 }
 
 function reviewerIdentity() {
@@ -209,8 +223,12 @@ export async function submitAttendanceEditRequest({
   evidenceNote = '',
   requestId = '',
 }) {
+  throw new Error('Yêu cầu sửa chấm công đã ngừng áp dụng.')
   const employeeId = getCurrentUserEmployeeId()
   assertEmployeeOwns(employeeId)
+  if (getCurrentUserRole() === ROLES.EMPLOYEE) {
+    throw new Error(EMPLOYEE_ATTENDANCE_LOCK_MESSAGE)
+  }
 
   const employee = getEmployeeById(employeeId)
   if (!employee) throw new Error('Không tìm thấy hồ sơ nhân viên.')
@@ -220,6 +238,14 @@ export async function submitAttendanceEditRequest({
   if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
     throw new Error('Ngày chấm công không hợp lệ.')
   }
+
+  throwIfEmployeeAttendanceBlocked({
+    mode: record?.id ? 'update' : 'request',
+    recordDate: targetDate,
+    serverDate: getIctTodayDate(),
+    hasExistingRecord: Boolean(record?.id),
+    targetEmployeeId: record?.employeeId || employeeId,
+  })
 
   if (await isAttendanceDateLockedByApprovedClose(employeeId, targetDate)) {
     throw new Error(getApprovedCloseLockMessage(targetDate))
@@ -246,6 +272,24 @@ export async function submitAttendanceEditRequest({
 
   const checkIn = String(checkInTime || '').trim()
   const checkOut = String(checkOutTime || '').trim()
+  throwIfEmployeeAttendanceBlocked({
+    mode: 'request',
+    recordDate: targetDate,
+    serverDate: getIctTodayDate(),
+    hasExistingRecord: type === 'update',
+    targetEmployeeId: employeeId,
+  })
+  if (getCurrentUserRole() === ROLES.EMPLOYEE) {
+    const { date: serverDate } = await getServerAttendanceDate()
+    throwIfEmployeeAttendanceBlocked({
+      mode: 'request',
+      recordDate: targetDate,
+      serverDate,
+      hasExistingRecord: type === 'update',
+      targetEmployeeId: employeeId,
+    })
+  }
+
   if (type === 'create' && (!checkIn || !checkOut)) {
     throw new Error('Vui lòng nhập giờ vào và giờ ra.')
   }

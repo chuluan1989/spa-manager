@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import AttendanceCreateModal from '../components/attendance/AttendanceCreateModal'
 import AttendanceEditModal from '../components/attendance/AttendanceEditModal'
+import AdminAttendanceAdjustLauncher from '../components/attendance/AdminAttendanceAdjustLauncher'
 import AttendanceEmployeeView from '../components/attendance/AttendanceEmployeeView'
 import AttendanceEditRequestsPanel from '../components/attendance/AttendanceEditRequestsPanel'
 import AttendanceMonthMatrix from '../components/attendance/AttendanceMonthMatrix'
@@ -107,7 +108,7 @@ function AttendanceRecordsTable({
                 {row.record && canEditRow(row.branchId, row.date) ? (
                   <div className="attendance-page__row-actions">
                     <button type="button" className="attendance-page__edit" onClick={() => onEdit(row.record)}>
-                      Sửa
+                      {isAdmin() ? 'Chỉnh sửa' : 'Sửa'}
                     </button>
                     {!isVoidAttendanceStatus(row.status) && (
                       <button
@@ -132,7 +133,7 @@ function AttendanceRecordsTable({
                       className="attendance-page__edit"
                       onClick={onCreate}
                     >
-                      Thêm
+                      {isAdmin() ? 'Bổ sung chấm công' : 'Thêm'}
                     </button>
                   )
                 )}
@@ -174,6 +175,7 @@ function AttendancePage() {
   const [sourceFilter, setSourceFilter] = useState('')
   const [editingRecord, setEditingRecord] = useState(null)
   const [creating, setCreating] = useState(false)
+  const [launchingEdit, setLaunchingEdit] = useState(false)
   const [autoJobBusy, setAutoJobBusy] = useState(false)
   const [autoJobMessage, setAutoJobMessage] = useState('')
   const [payrollLocks, setPayrollLocks] = useState([])
@@ -379,9 +381,11 @@ function AttendancePage() {
       <ErpPageHeader
         title="Chấm công"
         subtitle={
-          isBranchManager()
-            ? 'Quản lý chi nhánh: bổ sung/sửa chấm công khi nhân viên quên chấm, chấm sai giờ/ngày, quên checkout hoặc cần điều chỉnh sau xác minh. Chỉ áp dụng nhân viên chi nhánh của bạn.'
-            : 'Điểm danh realtime — lọc theo ngày, tháng, chi nhánh và nhân viên.'
+          isAdmin()
+            ? 'Admin điều chỉnh chấm công mọi chi nhánh: bổ sung ngày đã qua, sửa giờ và trạng thái, hủy bản sai. Kỳ lương đã khóa hoặc đã chuyển lương không bị ghi đè.'
+            : isBranchManager()
+              ? 'Quản lý chi nhánh: bổ sung/sửa chấm công khi nhân viên quên chấm, chấm sai giờ/ngày, quên checkout hoặc cần điều chỉnh sau xác minh. Chỉ áp dụng nhân viên chi nhánh của bạn.'
+              : 'Điểm danh realtime — lọc theo ngày, tháng, chi nhánh và nhân viên.'
         }
         badge={{ value: todayDate ? formatDate(todayDate) : '…', label: 'Hôm nay' }}
         actions={<ExportActions onExportExcel={handleExport} disabled={loading || records.length === 0} />}
@@ -434,9 +438,6 @@ function AttendancePage() {
         <button type="button" className={screen === 'month' ? 'is-active' : ''} onClick={() => { setScreen('month'); applyMonthRange() }}>
           Theo tháng
         </button>
-        <button type="button" className={screen === 'requests' ? 'is-active' : ''} onClick={() => setScreen('requests')}>
-          Yêu cầu chỉnh sửa
-        </button>
       </nav>
 
       {screen === 'requests' ? (
@@ -484,9 +485,14 @@ function AttendancePage() {
             <option value="unpermitted">Nghỉ không phép</option>
           </select>
         </label>
-        {canEditRow(getCurrentUserBranch(), todayDate || getTodayDate()) && (
+        {isAdmin() && (
+          <button type="button" className="attendance-page__edit" onClick={() => setLaunchingEdit(true)}>
+            Chỉnh sửa
+          </button>
+        )}
+        {(isAdmin() || canEditRow(getCurrentUserBranch(), todayDate || getTodayDate())) && (
           <button type="button" className="attendance-page__add" onClick={() => setCreating(true)}>
-            + Thêm chấm công
+            {isAdmin() ? 'Bổ sung chấm công' : '+ Thêm chấm công'}
           </button>
         )}
         {isAdmin() && (
@@ -560,10 +566,25 @@ function AttendancePage() {
         <AttendanceCreateModal
           employees={employees}
           defaultBranchId={branchId || getCurrentUserBranch()}
+          defaultEmployeeId={employeeId}
           defaultDate={todayDate || getTodayDate()}
           payrollLocks={payrollLocks}
           onClose={() => setCreating(false)}
           onSaved={reload}
+        />
+      )}
+
+      {launchingEdit && (
+        <AdminAttendanceAdjustLauncher
+          employees={employees}
+          defaultBranchId={branchId}
+          defaultEmployeeId={employeeId}
+          defaultDate={todayDate || getTodayDate()}
+          onClose={() => setLaunchingEdit(false)}
+          onOpenRecord={(record) => {
+            setLaunchingEdit(false)
+            setEditingRecord(record)
+          }}
         />
       )}
 

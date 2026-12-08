@@ -7,6 +7,7 @@ import {
 import {
   canEditAttendance,
   getAttendanceEditor,
+  isAdmin,
   isBranchManager,
 } from '../../constants/auth'
 import { formatCurrency } from '../../utils/invoice'
@@ -196,6 +197,11 @@ export default function AttendanceEditModal({ record, payrollLocks = [], onClose
             Nguồn: {getAttendanceSourceLabel(record)}
             {isVoidRecord ? ` · ${getAttendanceStatusLabel(record.status)}` : ''}
           </p>
+          {canEdit && isAdmin() && !isVoidRecord && (
+            <p className="attendance-edit-modal__hint">
+              Sửa ngày, giờ vào, giờ kết thúc và trạng thái (đi làm, nghỉ có phép, nghỉ không phép, đi trễ, về sớm). Có thể hủy bản sai hoặc trùng. Kỳ lương đã khóa hoặc đã chuyển lương sẽ bị từ chối khi lưu.
+            </p>
+          )}
           {canEdit && isBranchManager() && !isVoidRecord && (
             <p className="attendance-edit-modal__hint">{MANAGER_EDIT_HINT}</p>
           )}

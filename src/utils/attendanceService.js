@@ -9,9 +9,15 @@ import { getBranchById, getBranchName } from './branchStorage'
 import { getEmployeeBranchAtDate } from './employeeBranchTimeline'
 import { getEmployeeById } from './employeeStorage'
 import { isSupabaseConfigured } from '../lib/supabaseClient'
-import { ATTENDANCE_STATUS } from '../constants/attendanceTypes'
-import { isAdmin, getCurrentUserEmployeeId, getCurrentUserName } from '../constants/auth'
+import { ATTENDANCE_STATUS, isVoidAttendanceStatus } from '../constants/attendanceTypes'
+import { isAdmin, getCurrentUserEmployeeId, getCurrentUserName, getCurrentUserRole } from '../constants/auth'
+import { ROLES } from '../constants/roles'
+import {
+  EMPLOYEE_ATTENDANCE_LOCK_MESSAGE,
+  employeeAttendanceWriteBlock,
+} from './employeeWriteLock'
 import { assertCanEditAttendanceRecord } from './attendanceEditPolicy'
+import { getIctTodayDate } from './ictTime'
 import {
   getApprovedCloseLockMessage,
   invalidateCloseAfterSourceChange,
@@ -153,9 +159,11 @@ async function ensureAttendanceForeignKeys(employeeId, options = {}) {
 }
 
 export async function getServerAttendanceDate() {
-  const server = await fetchAttendanceServerDate()
+  const server = await fetchAttendanceServerDate({
+    allowClientFallback: getCurrentUserRole() !== ROLES.EMPLOYEE,
+  })
   if (!server.date) {
-    throw new Error('Không lấy được ngày server.')
+    throw new Error('Không lấy được ngày từ máy chủ. Vui lòng thử lại.')
   }
   return server
 }
@@ -172,11 +180,22 @@ export async function hasCheckedInToday(employeeId) {
   )
 }
 
+const PERMITTED_LEAVE_STATUSES = new Set([
+  'full_day_permitted',
+  'half_morning_permitted',
+  'half_evening_permitted',
+])
+
+export function isPermittedLeaveStatus(status) {
+  return PERMITTED_LEAVE_STATUSES.has(status)
+}
+
 export async function submitEmployeeAttendance({
   employeeId,
   status,
   reason = '',
   note = '',
+  leaveDate = '',
 }) {
   if (!isSupabaseConfigured) {
     throw new Error('Hệ thống chưa kết nối máy chủ. Liên hệ quản trị viên.')
@@ -187,11 +206,26 @@ export async function submitEmployeeAttendance({
   if (!status) {
     throw new Error('Vui lòng chọn trạng thái điểm danh.')
   }
+  if (getCurrentUserRole() === ROLES.EMPLOYEE && employeeId !== getCurrentUserEmployeeId()) {
+    throw new Error('Bạn chỉ được chấm công của chính mình.')
+  }
 
   try {
     const saved = await withTimeout(
       (async () => {
-        const { date, timestamp } = await getServerAttendanceDate()
+        const { date: serverDate, timestamp } = await getServerAttendanceDate()
+        const permittedLeave = isPermittedLeaveStatus(status)
+        const date = permittedLeave ? (leaveDate || serverDate) : serverDate
+        const todayBlock = employeeAttendanceWriteBlock({
+          role: getCurrentUserRole(),
+          mode: 'insert',
+          recordDate: date,
+          serverDate,
+          permittedLeave,
+          targetEmployeeId: employeeId,
+          actorEmployeeId: getCurrentUserEmployeeId(),
+        })
+        if (todayBlock) throw new Error(todayBlock)
         let employee
         let branchId
         try {
@@ -225,6 +259,7 @@ export async function submitEmployeeAttendance({
           submittedBy: employee.id,
           createdBy: employee.id,
         }, {
+          employeeTodayCheckIn: getCurrentUserRole() === ROLES.EMPLOYEE,
           onForeignKeyError: () => ensureAttendanceForeignKeys(employee.id, { recordDate: date }),
         })
       })(),
@@ -251,6 +286,15 @@ export async function submitEmployeeAttendanceBackfill({
   note = '',
   minDate = '2026-07-01',
 }) {
+  const backfillBlock = employeeAttendanceWriteBlock({
+    role: getCurrentUserRole(),
+    mode: 'backfill',
+    recordDate: date,
+    targetEmployeeId: employeeId,
+    actorEmployeeId: getCurrentUserEmployeeId(),
+  })
+  if (backfillBlock) throw new Error(backfillBlock || EMPLOYEE_ATTENDANCE_LOCK_MESSAGE)
+
   if (!isSupabaseConfigured) {
     throw new Error('Hệ thống chưa kết nối máy chủ. Liên hệ quản trị viên.')
   }
@@ -376,6 +420,9 @@ export async function adminCreateAttendance({
   const employee = getEmployeeById(employeeId)
   const timelineBranchId = date && employee ? getEmployeeBranchAtDate(employee, date) : ''
   const resolvedBranchId = branchId || timelineBranchId || employee?.branchId || ''
+  if (date > getIctTodayDate()) {
+    throw new Error('Không bổ sung chấm công cho ngày tương lai.')
+  }
   await assertCanEditAttendanceRecordBranch(
     { branchId: resolvedBranchId, employeeId },
     { date, editNote },
@@ -389,6 +436,9 @@ export async function adminCreateAttendance({
 
   const existing = await fetchAttendanceByEmployeeAndDate(employeeId, date)
   if (existing) {
+    if (isVoidAttendanceStatus(existing.status)) {
+      throw new Error('Ngày này đã có bản chấm công đã hủy hoặc không hợp lệ. Hãy dùng Chỉnh sửa, không tạo bản ghi trùng.')
+    }
     const mismatch = existing.branchId && timelineBranchId && existing.branchId !== timelineBranchId
     throw new Error(
       mismatch
@@ -455,12 +505,17 @@ export async function adminUpdateAttendance({
   editNote = '',
   editor,
 }) {
-  await assertCanEditAttendanceRecordBranch(record, { date: nextDate ?? record.date, editNote })
+  const resolvedDate = (nextDate ?? record.date ?? '').trim()
+  if (resolvedDate > getIctTodayDate()) {
+    throw new Error('Không chỉnh ngày chấm công sang ngày tương lai.')
+  }
+  await assertCanEditAttendanceRecordBranch(record, { date: record.date, editNote })
+  if (resolvedDate && resolvedDate !== record.date) {
+    await assertCanEditAttendanceRecordBranch(record, { date: resolvedDate, editNote })
+  }
   if (!String(editNote ?? '').trim()) {
     throw new Error('Vui lòng nhập lý do chỉnh sửa.')
   }
-
-  const resolvedDate = (nextDate ?? record.date ?? '').trim()
   const resolvedStatus = nextStatus ?? record.status
   const resolvedReason = (nextReason ?? record.reason ?? '').trim()
   const resolvedNote = (nextNote ?? record.note ?? '').trim()

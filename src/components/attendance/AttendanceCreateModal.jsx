@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { getEditableAttendanceStatusOptions } from '../../constants/attendanceTypes'
-import { canEditAttendance, getAttendanceEditor, isBranchManager } from '../../constants/auth'
+import { canEditAttendance, getAttendanceEditor, isAdmin, isBranchManager } from '../../constants/auth'
+import { getActiveBranches } from '../../constants/branches'
+import { getBranchName } from '../../utils/branchStorage'
+import { getIctTodayDate } from '../../utils/ictTime'
 import { fetchAttendanceByEmployeeAndDate } from '../../repositories/attendanceRepository'
 import {
   canEditAttendanceRecord,
@@ -23,13 +26,16 @@ function combineDateAndTime(dateValue, timeValue) {
 export default function AttendanceCreateModal({
   employees,
   defaultBranchId = '',
+  defaultEmployeeId = '',
   defaultDate = '',
   payrollLocks = [],
   onClose,
   onSaved,
 }) {
-  const [employeeId, setEmployeeId] = useState('')
-  const [date, setDate] = useState(defaultDate)
+  const today = getIctTodayDate()
+  const [pickedBranchId, setPickedBranchId] = useState(defaultBranchId)
+  const [employeeId, setEmployeeId] = useState(defaultEmployeeId)
+  const [date, setDate] = useState(defaultDate && defaultDate <= today ? defaultDate : today)
   const [status, setStatus] = useState(STATUS_OPTIONS[0]?.id ?? '')
   const [checkInTime, setCheckInTime] = useState('08:00')
   const [checkOutTime, setCheckOutTime] = useState('17:00')
@@ -40,7 +46,11 @@ export default function AttendanceCreateModal({
   const [saving, setSaving] = useState(false)
   const [duplicateWarning, setDuplicateWarning] = useState('')
 
-  const selectedEmployee = employees.find((employee) => employee.id === employeeId)
+  const visibleEmployees = isAdmin() && pickedBranchId
+    ? employees.filter((employee) => employee.branchId === pickedBranchId || employee.id === employeeId)
+    : employees
+  const selectedEmployee = visibleEmployees.find((employee) => employee.id === employeeId)
+    || employees.find((employee) => employee.id === employeeId)
   const canCreate = selectedEmployee
     ? canEditAttendanceRecord(selectedEmployee.branchId, date, { locks: payrollLocks })
     : canEditAttendance(defaultBranchId)
@@ -109,7 +119,12 @@ export default function AttendanceCreateModal({
       <button type="button" className="attendance-edit-modal__backdrop" onClick={onClose} aria-label="Đóng" />
       <div className="attendance-edit-modal__panel">
         <header>
-          <h3>Thêm chấm công</h3>
+          <h3>{isAdmin() ? 'Bổ sung chấm công' : 'Thêm chấm công'}</h3>
+          {isAdmin() && (
+            <p className="attendance-edit-modal__hint">
+              Bổ sung cho ngày đã qua khi nhân viên quên chấm. Không tạo trùng và không ghi vào kỳ lương đã khóa hoặc đã chuyển lương.
+            </p>
+          )}
           {isBranchManager() && (
             <p className="attendance-edit-modal__hint">{MANAGER_CREATE_HINT}</p>
           )}
@@ -117,12 +132,31 @@ export default function AttendanceCreateModal({
         </header>
 
         <div className="attendance-edit-modal__body">
+          {isAdmin() && (
+            <label>
+              <span>Chi nhánh</span>
+              <select
+                value={pickedBranchId}
+                onChange={(e) => {
+                  setPickedBranchId(e.target.value)
+                  setEmployeeId('')
+                }}
+              >
+                <option value="">Tất cả chi nhánh</option>
+                {getActiveBranches().map((branch) => (
+                  <option key={branch.id} value={branch.id}>{branch.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             <span>Nhân viên</span>
             <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
               <option value="">Chọn nhân viên</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={employee.id}>{employee.name}</option>
+              {visibleEmployees.map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.name}{pickedBranchId ? '' : ` — ${getBranchName(employee.branchId) || employee.branchId}`}
+                </option>
               ))}
             </select>
           </label>
@@ -132,7 +166,7 @@ export default function AttendanceCreateModal({
               type="date"
               value={date}
               min={isBranchManager() ? CURRENT_MONTH_BOUNDS.fromDate : undefined}
-              max={isBranchManager() ? CURRENT_MONTH_BOUNDS.toDate : undefined}
+              max={isAdmin() ? today : (isBranchManager() ? CURRENT_MONTH_BOUNDS.toDate : undefined)}
               onChange={(e) => setDate(e.target.value)}
             />
           </label>
