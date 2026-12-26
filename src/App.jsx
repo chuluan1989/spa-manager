@@ -131,6 +131,19 @@ function canAccessPage(pageId) {
   return true
 }
 
+function PublicHomeRedirect() {
+  useEffect(() => {
+    window.location.replace('/gioi-thieu.html')
+  }, [])
+  return (
+    <main style={{ padding: 24, textAlign: 'center' }}>
+      <a href="/gioi-thieu.html">Trang chủ Khoẻ Spa</a>
+      {' · '}
+      <a href="/?login=1">Đăng nhập nhân viên</a>
+    </main>
+  )
+}
+
 function App() {
   const [currentUser, setCurrentUser] = useState(() => {
     clearLegacySession()
@@ -330,6 +343,9 @@ function App() {
   }
 
   if (!currentUser) {
+    if (window.location.pathname === '/' && !window.location.search && !window.location.hash) {
+      return <PublicHomeRedirect />
+    }
     return (
       <Login
         onLogin={(user) => {
