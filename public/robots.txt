@@ -2,6 +2,14 @@ User-agent: *
 Disallow: /
 Allow: /$
 Allow: /gioi-thieu.html
+Allow: /massage-soc-trang.html
+Allow: /massage-bac-lieu.html
+Allow: /massage-tra-vinh.html
+Allow: /massage-vinh-long.html
+Allow: /massage-gia-lai.html
+Allow: /massage-co-tac-dung-gi.html
+Allow: /moi-co-vai-gay-do-ngoi-lau.html
+Allow: /goi-dau-duong-sinh-la-gi.html
 Allow: /assets/
 Allow: /vendor/
 Allow: /favicon.svg
