@@ -24,6 +24,7 @@ details{border-top:1px solid var(--line);padding-top:12px;margin-top:auto}summar
 .lnk{color:var(--light);font-weight:700;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--gold)}
 .price{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.price table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line)}.price caption{text-align:left;font-family:Georgia,serif;font-size:23px;color:var(--light);padding-bottom:10px}.price td{padding:11px 16px;border-bottom:1px solid var(--line);font-size:16px}.price td:last-child{text-align:right;white-space:nowrap;color:var(--light);font-weight:700;font-variant-numeric:tabular-nums}
 .g3>img,.g2>img{aspect-ratio:1.25}
+.g2>img[fetchpriority]{aspect-ratio:auto}
 .note{font-size:15px;margin-top:18px}
 .gal{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}.gal img{height:100%}.gal div{display:grid;gap:16px}
 .info{border-top:1px solid var(--line);margin:22px 0}.info div{display:grid;grid-template-columns:120px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.info b{color:var(--light)}
