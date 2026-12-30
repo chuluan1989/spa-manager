@@ -1,0 +1,11 @@
+User-agent: *
+Disallow: /
+Allow: /$
+Allow: /gioi-thieu.html
+Allow: /assets/
+Allow: /vendor/
+Allow: /favicon.svg
+Allow: /icons.svg
+Allow: /sitemap.xml
+
+Sitemap: https://www.khoespa.net.vn/sitemap.xml
